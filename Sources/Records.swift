@@ -98,6 +98,19 @@ struct RecordStore {
         return record
     }
 
+    func moveToTrash(_ record: CaptureRecord) throws {
+        guard record.url.deletingLastPathComponent().path == folder.standardizedFileURL.path else {
+            throw AppProblem("저장 폴더에 있는 기록만 지울 수 있습니다.")
+        }
+        do {
+            let values = try record.url.resourceValues(forKeys: [.isRegularFileKey])
+            guard values.isRegularFile == true else { throw AppProblem("이미지 파일을 찾을 수 없습니다.") }
+            try FileManager.default.trashItem(at: record.url, resultingItemURL: nil)
+        } catch let error as CocoaError where error.code == .fileNoSuchFile || error.code == .fileReadNoSuchFile {
+            // A record already removed in Finder can also disappear from the gallery.
+        }
+    }
+
     private func makeRecord(_ kind: CaptureKind, at date: Date) -> CaptureRecord {
         let millis = Int64((date.timeIntervalSince1970 * 1000).rounded())
         let url = folder.appendingPathComponent("\(millis)_\(kind.rawValue)_\(UUID().uuidString).\(kind.fileExtension)")
@@ -166,6 +179,7 @@ struct MotionGate {
 
     private var previous: [UInt8]?
     private var lastShot: TimeInterval?
+    private var settlingUntil = -Double.infinity
     let interval: TimeInterval
 
     init(minutes: Int, lastMotion: Date? = nil) {
@@ -176,9 +190,19 @@ struct MotionGate {
         }
     }
 
+    mutating func settle(until deadline: TimeInterval) {
+        settlingUntil = max(settlingUntil, deadline)
+        previous = nil
+    }
+
     mutating func shouldCapture(_ luma: [UInt8], at now: TimeInterval) -> Bool {
+        // Video-range black is 16; leave room for noise without treating these frames as movement.
+        guard now >= settlingUntil, luma.contains(where: { $0 > 20 }) else {
+            previous = nil
+            return false
+        }
         defer { previous = luma }
-        guard let old = previous, old.count == luma.count, !luma.isEmpty else { return false }
+        guard let old = previous, old.count == luma.count else { return false }
         if let lastShot, now - lastShot < interval { return false }
         // Remove a uniform lighting shift before counting pixels that moved.
         var diffs = [Int]()

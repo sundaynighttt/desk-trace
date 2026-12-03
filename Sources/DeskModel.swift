@@ -70,6 +70,16 @@ final class DeskModel: ObservableObject {
         do { records = try store.readAll() } catch { notice = error.localizedDescription }
     }
 
+    func moveToTrash(_ record: CaptureRecord) {
+        do {
+            try store.moveToTrash(record)
+            records.removeAll { $0.id == record.id }
+        } catch {
+            permissionPane = nil
+            notice = "기록을 휴지통으로 옮기지 못했습니다. " + error.localizedDescription
+        }
+    }
+
     func toggle() {
         if active { stop(); return }
         guard cameraOn || inputOn else { return }

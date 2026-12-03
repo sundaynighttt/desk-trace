@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import SwiftUI
 
@@ -8,6 +9,7 @@ struct StandardGallery: View {
     let filter: FilterIdentity
     let isFiltered: Bool
     let resetFilters: () -> Void
+    let moveToTrash: (CaptureRecord) -> Void
     @State private var selected: CaptureRecord?
     @State private var nearBottom = true
 
@@ -36,7 +38,7 @@ struct StandardGallery: View {
                 }
                 .onChange(of: index.chronological) { old, rows in
                     if let selected, !rows.contains(selected) {
-                        self.selected = nil
+                        returnToLive()
                         scrollToLatest(scroll)
                     } else if selected == nil, nearBottom || old.isEmpty {
                         scrollToLatest(scroll)
@@ -49,6 +51,15 @@ struct StandardGallery: View {
         .padding(.bottom, GalleryLayout.standardBottomInset)
         .onAppear { feed.showPreview(true) }
         .onDisappear { feed.showPreview(false) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+            .merge(with: NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification))) { _ in
+            if selected == nil { feed.settleMotionAfterPreviewChange() }
+        }
+    }
+
+    private func returnToLive() {
+        feed.settleMotionAfterPreviewChange()
+        selected = nil
     }
 
     private func scrollToLatest(_ scroll: ScrollViewProxy) {
@@ -69,7 +80,9 @@ struct StandardGallery: View {
                         ForEach(index.days) { day in
                             Section {
                                 ForEach(day.records) { item in
-                                    thumbnailRow(item)
+                                    StandardThumbnailRow(record: item, selected: selected == item,
+                                                         select: { selected = item }, trash: { moveToTrash(item) })
+                                        .id(item.id)
                                 }
                             } header: {
                                 Text(ArchiveText.groupDate.string(from: day.id))
@@ -93,16 +106,6 @@ struct StandardGallery: View {
                 .scrollIndicators(.hidden)
             }
         }
-    }
-
-    private func thumbnailRow(_ item: CaptureRecord) -> some View {
-        Button { selected = item } label: {
-            RecordThumbnail(record: item, selected: selected == item, mode: .standard)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).id(item.id)
-        .accessibilityLabel(item.kind.eventName + " " + ArchiveText.fullStamp.string(from: item.date))
-        .accessibilityAddTraits(selected == item ? .isSelected : [])
     }
 
     private func timestamp(_ title: String, date: Date? = nil, live: Bool = false) -> some View {
@@ -158,7 +161,7 @@ struct StandardGallery: View {
         }
         .overlay(alignment: .bottomTrailing) {
             if selected != nil {
-                Button { selected = nil } label: {
+                Button(action: returnToLive) {
                     Label("라이브로 돌아가기", systemImage: "video")
                         .font(.system(size: 12, weight: .semibold))
                         .padding(.horizontal, 12).padding(.vertical, 7)
@@ -170,6 +173,50 @@ struct StandardGallery: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 14))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private struct StandardThumbnailRow: View {
+    let record: CaptureRecord
+    let selected: Bool
+    let select: () -> Void
+    let trash: () -> Void
+    @State private var hovered = false
+    private enum Control: Hashable { case photo, trash }
+    @FocusState private var focus: Control?
+
+    var body: some View {
+        let showsTrash = hovered || focus != nil
+        let description = record.kind.eventName + " " + ArchiveText.fullStamp.string(from: record.date)
+        Button(action: select) {
+            RecordThumbnail(record: record, selected: selected, mode: .standard, showsKindBadge: !showsTrash)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focused($focus, equals: .photo)
+        .accessibilityLabel(description)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAction(named: Text("휴지통으로 이동"), trash)
+        .frame(minHeight: 30, alignment: .top)
+        .overlay(alignment: .topTrailing) {
+            if showsTrash {
+                Button(action: trash) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 8, weight: .semibold))
+                        .frame(width: 16, height: 16)
+                        .background(.black.opacity(0.82), in: Circle())
+                        .frame(width: 24, height: 24, alignment: .topTrailing)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focused($focus, equals: .trash)
+                .accessibilityLabel(description + " 휴지통으로 이동")
+                .accessibilityIdentifier("archive.moveToTrash")
+                .help("휴지통으로 이동")
+                .padding(3)
+            }
+        }
+        .onHover { hovered = $0 }
     }
 }
 

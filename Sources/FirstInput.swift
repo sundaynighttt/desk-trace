@@ -97,7 +97,8 @@ final class FirstInput {
         if page == 13 {
             latestContact = ProcessInfo.processInfo.systemUptime
         } else if page == 7 || page == 9 {
-            trigger(time: IOHIDValueGetTimeStamp(value), pressed: IOHIDValueGetIntegerValue(value) == 1)
+            trigger(time: IOHIDValueGetTimeStamp(value), pressed: IOHIDValueGetIntegerValue(value) == 1,
+                    isClick: page == 9)
         }
     }
 
@@ -111,12 +112,20 @@ final class FirstInput {
         let count = clickCount()
         defer { lastClicks = count }
         if count != lastClicks, ProcessInfo.processInfo.systemUptime - latestContact < 0.35 {
-            trigger(time: mach_absolute_time(), pressed: true)
+            trigger(time: mach_absolute_time(), pressed: true, isClick: true)
         }
     }
 
-    private func trigger(time: UInt64, pressed: Bool) {
+    @MainActor
+    static func isOwnWindow(at point: NSPoint) -> Bool {
+        let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: 0)
+        return number > 0 && NSApp?.window(withWindowNumber: number) != nil
+    }
+
+    private func trigger(time: UInt64, pressed: Bool, isClick: Bool) {
         guard gate.accept(time: time, pressed: pressed) else { return }
+        // Both callbacks run on the main run loop. Hit-testing also finds inactive DeskTrace windows.
+        if isClick, MainActor.assumeIsolated({ Self.isOwnWindow(at: NSEvent.mouseLocation) }) { return }
         onPress(Date())
     }
 
