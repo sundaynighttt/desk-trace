@@ -35,12 +35,19 @@ struct LibraryView: View {
                     .accessibilityIdentifier("archive.mode")
                     if mode == .mini { ArchivePeriodMenu(period: $period, mode: .mini) }
                     Spacer()
-                    Toggle("감지", isOn: Binding(get: { model.active }, set: { desired in
+                    Toggle(isOn: Binding(get: { model.active }, set: { desired in
                         if desired && !model.cameraOn && !model.inputOn { settings = true }
                         else if desired != model.active { model.toggle() }
-                    }))
+                    })) {
+                        if case .countdown(let seconds) = model.phase {
+                            Text("\(seconds)초").monospacedDigit()
+                        } else {
+                            Text("감지")
+                        }
+                    }
                     .toggleStyle(.switch).controlSize(.small).tint(.blue)
                     .accessibilityLabel(model.active ? "감지 끄기" : "감지 켜기")
+                    .accessibilityValue(model.status)
                     .help(!model.cameraOn && !model.inputOn ? "설정에서 감지할 항목 선택" : model.status)
                     Button { settings.toggle() } label: {
                         Image(systemName: "gearshape").font(.system(size: 15)).frame(width: 28, height: 28, alignment: .trailing)
@@ -65,7 +72,7 @@ struct LibraryView: View {
                 HStack(alignment: .center, spacing: 8) {
                     Image(systemName: "exclamationmark.circle")
                     Text(notice).lineLimit(3)
-                    if let pane = model.permissionPane, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?" + pane) {
+                    if let url = model.permissionSettingsURL {
                         Link("권한 설정", destination: url).fixedSize()
                     }
                     Spacer()
@@ -198,7 +205,8 @@ struct MonitorSettings: View {
                 Toggle(isOn: $model.inputOn) { Label("입력 기록", systemImage: "keyboard") }
             }.toggleStyle(.switch).disabled(model.active)
             if model.active {
-                Text([model.cameraStatus, model.inputStatus].filter { !$0.isEmpty }.joined(separator: " · "))
+                let detail = [model.cameraStatus, model.inputStatus].filter { !$0.isEmpty }.joined(separator: " · ")
+                Text(detail.isEmpty ? model.status : detail)
                     .font(.caption).foregroundStyle(.secondary)
                 Text("감지를 끄면 설정을 바꿀 수 있습니다.").font(.caption)
             }

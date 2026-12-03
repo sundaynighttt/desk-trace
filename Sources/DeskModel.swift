@@ -3,7 +3,18 @@ import SwiftUI
 
 @MainActor
 final class DeskModel: ObservableObject {
-    enum Phase { case off, starting, armed }
+    enum Phase: Equatable {
+        case off, starting, countdown(Int), armed
+
+        var status: String {
+            switch self {
+            case .off: return "감지 꺼짐"
+            case .starting: return "감지 준비 중"
+            case .countdown(let seconds): return "\(seconds)초 후 감지 시작"
+            case .armed: return "감지 켜짐"
+            }
+        }
+    }
     @Published private(set) var phase: Phase = .off
     @Published private(set) var records = [CaptureRecord]()
     @Published var notice: String?
@@ -16,6 +27,7 @@ final class DeskModel: ObservableObject {
     private let prefs: UserDefaults
     private let store: RecordStore
     private var generation = UUID()
+    private var startupTask: Task<Void, Never>?
     let cameraFeed: CameraFeed
     private final class InputSession {
         let id = UUID()
@@ -32,6 +44,7 @@ final class DeskModel: ObservableObject {
 
     private let prepareInput: () async throws -> InputCaptureSource
     private let clock = ContinuousClock()
+    private let startDelaySeconds: Int
     private let inputIdle: Duration
     private var stopInput: (() -> Void)?
     private var activeInput: InputSession?
@@ -40,8 +53,10 @@ final class DeskModel: ObservableObject {
     private static let sessionKey = "detectionSession"
 
     init(store: RecordStore = .standard, prefs: UserDefaults = .standard, cameraFeed: CameraFeed? = nil,
-         prepareInput: (() async throws -> InputCaptureSource)? = nil, inputIdle: Duration = .seconds(10)) {
+         prepareInput: (() async throws -> InputCaptureSource)? = nil, startDelaySeconds: Int = 30,
+         inputIdle: Duration = .seconds(10)) {
         self.prepareInput = prepareInput ?? { try await InputCaptureSource.prepare() }
+        self.startDelaySeconds = startDelaySeconds
         self.inputIdle = inputIdle
         self.cameraFeed = cameraFeed ?? CameraFeed()
         self.store = store
@@ -58,12 +73,10 @@ final class DeskModel: ObservableObject {
     }
 
     var active: Bool { phase != .off }
-    var status: String {
-        switch phase {
-        case .off: return "감지 꺼짐"
-        case .starting: return "준비 중"
-        case .armed: return "감지 켜짐"
-        }
+    var status: String { phase.status }
+    var permissionSettingsURL: URL? {
+        guard let permissionPane else { return nil }
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?" + permissionPane)
     }
 
     func reload() {
@@ -93,15 +106,21 @@ final class DeskModel: ObservableObject {
         generation = UUID()
         let token = generation
         phase = .starting
-        Task { await start(token) }
+        startupTask = Task { [weak self] in await self?.start(token) }
     }
 
     private func start(_ token: UUID) async {
         guard token == generation else { return }
+        defer { if generation == token { startupTask = nil } }
         do {
             try store.prepare()
             let input = inputOn ? try await prepareInput() : nil
+            try Task.checkCancellation()
+            try await cameraFeed.checkAccess()
+            try Task.checkCancellation()
+            try await countDown()
             guard generation == token else { return }
+            phase = .starting
             try await cameraFeed.beginDetection(minutes: cameraOn ? minutes : nil, lastMotion: lastMotion,
                 onImage: { [weak self] image, date in
                     Task { @MainActor in await self?.saveImage(image, kind: .camera, date: date, token: token) }
@@ -124,6 +143,18 @@ final class DeskModel: ObservableObject {
             stop()
             notice = error.localizedDescription
             permissionPane = error is CameraFeed.AccessDenied ? "Privacy_Camera" : (error as? InputCaptureSource.Failure)?.pane
+        }
+    }
+
+    private func countDown() async throws {
+        let deadline = clock.now + .seconds(startDelaySeconds)
+        while true {
+            let now = clock.now
+            guard now < deadline else { return }
+            let remaining = now.duration(to: deadline).components
+            let seconds = Int(remaining.seconds) + (remaining.attoseconds > 0 ? 1 : 0)
+            phase = .countdown(seconds)
+            try await clock.sleep(until: deadline - .seconds(seconds - 1))
         }
     }
 
@@ -237,6 +268,8 @@ final class DeskModel: ObservableObject {
 
     func shutDown() {
         generation = UUID()
+        startupTask?.cancel()
+        startupTask = nil
         phase = .off
         stopInput?()
         stopInput = nil
