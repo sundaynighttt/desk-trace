@@ -287,11 +287,28 @@ struct Checks {
                 input = $0
                 return { input = nil }
             })
-        }, inputIdle: .milliseconds(1400))
+        }, startDelaySeconds: 2, inputIdle: .milliseconds(1400))
         func settle(_ interval: TimeInterval) { RunLoop.current.run(until: Date().addingTimeInterval(interval)) }
+        func waitUntil(_ condition: () -> Bool) {
+            let deadline = Date().addingTimeInterval(3)
+            while !condition() && Date() < deadline { settle(0.01) }
+        }
         model.toggle()
-        let startDeadline = Date().addingTimeInterval(3)
-        while model.phase == .starting && Date() < startDeadline { settle(0.01) }
+        waitUntil { model.phase == .countdown(2) }
+        try expect(model.phase == .countdown(2) && model.active && model.status == "2초 후 감지 시작" &&
+                   source == nil && input == nil && shots == 0, "enabling detection shows a countdown before starting either capture source")
+        waitUntil { model.phase == .countdown(1) }
+        try expect(model.phase == .countdown(1) && source == nil && input == nil && model.records.isEmpty,
+                   "the countdown updates without arming motion or recording input")
+        model.stop()
+        settle(1.1)
+        try expect(model.phase == .off && source == nil && input == nil && shots == 0,
+                   "turning detection off during the countdown prevents a late start")
+        model.toggle()
+        waitUntil { model.phase == .countdown(2) }
+        try expect(model.phase == .countdown(2), "enabling detection again restarts the full countdown")
+        waitUntil { model.phase == .armed }
+        try expect(model.phase == .armed && shots == 0, "the countdown completes before capture, waiting for the first input")
         guard let source, let press = input else { throw AppProblem("입력 기록 시험 준비 실패") }
         var pixel: CVPixelBuffer?
         guard CVPixelBufferCreate(nil, 128, 72, kCVPixelFormatType_32BGRA, nil, &pixel) == kCVReturnSuccess, let pixel else {
@@ -343,15 +360,15 @@ struct Checks {
         var allowed = true
         var starts = 0
         var inputStarted = 0
-        func launch() -> DeskModel {
+        func launch(delay: Int = 0) -> DeskModel {
             let feed = CameraFeed(requestAccess: { allowed }, startCamera: { _ in starts += 1 })
             return DeskModel(store: store, prefs: UserDefaults(suiteName: suite)!, cameraFeed: feed, prepareInput: {
                 InputCaptureSource(takeScreen: { fixture(32, 32) }, listen: { _ in inputStarted += 1; return {} })
-            })
+            }, startDelaySeconds: delay)
         }
         func settle(_ model: DeskModel) {
             let deadline = Date().addingTimeInterval(3)
-            while model.phase == .starting && Date() < deadline {
+            while model.active && model.phase != .armed && Date() < deadline {
                 RunLoop.current.run(until: Date().addingTimeInterval(0.01))
             }
         }
@@ -363,7 +380,12 @@ struct Checks {
         try expect(first.phase == .armed && starts == 1, "manual activation arms the camera")
         let count = first.records.count
         first.shutDown()
-        let updated = launch()
+        let updated = launch(delay: 1)
+        let countdownDeadline = Date().addingTimeInterval(2)
+        while updated.phase == .starting && Date() < countdownDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+        }
+        try expect(updated.phase == .countdown(1) && starts == 1, "restoring enabled detection waits before starting the camera")
         settle(updated)
         try expect(!first.active && updated.phase == .armed && starts == 2 && updated.records.count == count,
                    "relaunch restores enabled detection without creating a capture")

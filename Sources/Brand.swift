@@ -23,9 +23,10 @@ enum DeskTraceBrand {
     }()
 
     static let menuIcon = image(size: 18, template: true)
-    static let title = image(size: 15, template: false)
+    static let armedMenuIcon = image(size: 18, redSmallFace: true)
+    static let title = image(size: 15)
 
-    private static func image(size: CGFloat, template: Bool) -> NSImage {
+    private static func image(size: CGFloat, template: Bool = false, redSmallFace: Bool = false) -> NSImage {
         let image = NSImage(size: NSSize(width: size, height: size), flipped: true) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             context.saveGState()
@@ -34,7 +35,7 @@ enum DeskTraceBrand {
             context.scaleBy(x: rect.width / 20, y: rect.height / 20)
             let red = NSColor(srgbRed: 1, green: 0.20, blue: 0.18, alpha: 1)
             let light = NSColor(srgbRed: 0.94, green: 0.94, blue: 0.97, alpha: 1)
-            for (face, color) in [(largeFace, red), (smallFace, light)] {
+            for (face, color) in [(largeFace, red), (smallFace, redSmallFace ? red : light)] {
                 context.addPath(face)
                 context.setFillColor((template ? NSColor.black : color).cgColor)
                 context.fillPath()

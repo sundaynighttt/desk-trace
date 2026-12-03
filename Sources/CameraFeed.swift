@@ -65,6 +65,10 @@ final class CameraFeed: ObservableObject {
         camera?.settleMotionAfterPreviewChange()
     }
 
+    func checkAccess() async throws {
+        guard await requestAccess() else { throw AccessDenied() }
+    }
+
     func beginDetection(minutes: Int?, lastMotion: Date? = nil, onImage: @escaping @Sendable (CGImage, Date) -> Void,
                         onFailure: @escaping (String) -> Void) async throws {
         let id = UUID()
@@ -106,7 +110,7 @@ final class CameraFeed: ObservableObject {
             }
             camera = source
             startup = Task {
-                guard await requestAccess() else { throw AccessDenied() }
+                try await checkAccess()
                 try Task.checkCancellation()
                 try await startCamera(source)
             }
