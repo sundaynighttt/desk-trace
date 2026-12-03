@@ -97,6 +97,18 @@ struct Checks {
         try expect(oneMinute.shouldCapture(moved, at: 1), "one-minute interval records the first motion immediately")
         try expect(!oneMinute.shouldCapture(still, at: 60.9) && oneMinute.shouldCapture(moved, at: 61),
                    "one-minute interval allows new motion after exactly 60 seconds")
+        var previewMotion = MotionGate(minutes: 1)
+        _ = previewMotion.shouldCapture(moved, at: 0)
+        let black = [UInt8](repeating: 16, count: 100)
+        try expect(!previewMotion.shouldCapture(black, at: 0.2) && !previewMotion.shouldCapture(moved, at: 0.4),
+                   "a black camera frame and recovery do not create motion records")
+        previewMotion.settle(until: 1.25)
+        try expect(!previewMotion.shouldCapture(still, at: 0.8) && !previewMotion.shouldCapture(moved, at: 1.25),
+                   "returning to live discards the transition and establishes a fresh baseline")
+        try expect(previewMotion.shouldCapture(still, at: 1.5), "real motion records after returning to live")
+        previewMotion.settle(until: 2.5)
+        _ = previewMotion.shouldCapture(moved, at: 2.5)
+        try expect(!previewMotion.shouldCapture(still, at: 3), "returning to live preserves the motion cooldown")
         let input = PhysicalPressGate(armedAt: 100)
         try expect(!input.accept(time: 99, pressed: true), "arming click ignored")
         try expect(!input.accept(time: 101, pressed: false), "release ignored")
@@ -126,6 +138,11 @@ struct Checks {
         prefs.set(true, forKey: "newest") // Preference saved by 0.2.2.
         let model = DeskModel(store: store, prefs: prefs)
         try expect(model.records == [newer, older], "gallery restores valid records in newest-first order")
+        let missing = try store.save(data, kind: .camera, at: now)
+        model.reload()
+        try FileManager.default.removeItem(at: missing.url)
+        model.moveToTrash(missing)
+        try expect(model.records == [newer, older] && model.notice == nil, "an already removed record disappears without affecting neighboring records")
         let gallery = ArchiveIndex(newestFirst: model.records, period: .all, kind: nil)
         try expect(gallery.chronological == [older,newer], "old newest-first preference preserves records on the shared chronological axis")
         try expect(model.minutes == 10, "fresh motion interval defaults to ten minutes")
@@ -539,6 +556,24 @@ struct Checks {
         try click(CGPoint(x: filteredFrame.midX, y: filteredFrame.maxY - 44))
         try expect(displayedSession(in: host) == nil && feed.preview === session,
                    "the single filtered screenshot opens in the main viewer")
+
+        window.orderFrontRegardless()
+        let tile = CGPoint(x: filteredFrame.midX, y: filteredFrame.maxY - 44)
+        try expect(FirstInput.isOwnWindow(at: window.convertPoint(toScreen: tile)),
+                   "a click on the gallery targets DeskTrace")
+        try expect(!FirstInput.isOwnWindow(at: CGPoint(x: -10_000, y: -10_000)),
+                   "a click outside the gallery is not claimed by DeskTrace")
+        guard let record = singleInput.chronological.first else { throw AppProblem("삭제 시험 기록 없음") }
+        let trash = try FileManager.default.url(for: .trashDirectory, in: .userDomainMask,
+                                                appropriateFor: record.url, create: false)
+            .appendingPathComponent(record.url.lastPathComponent)
+        defer { try? FileManager.default.removeItem(at: trash) }
+        model.moveToTrash(record)
+        settle()
+        try expect(!FileManager.default.fileExists(atPath: record.url.path) && !model.records.contains(record) &&
+                   FileManager.default.fileExists(atPath: trash.path), "moving a selected capture to the trash removes just its file and row")
+        try expect(displayedSession(in: host) === session && model.records.allSatisfy { $0.kind == .camera },
+                   "trashing the selected capture returns to live and keeps the other captures")
     }
 
     @MainActor

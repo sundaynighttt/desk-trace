@@ -85,6 +85,7 @@ struct RecordThumbnail: View {
     let record: CaptureRecord
     let selected: Bool
     var mode: GalleryMode = .mini
+    var showsKindBadge = true
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: mode == .mini ? 12 : 6, style: .continuous)
@@ -104,7 +105,7 @@ struct RecordThumbnail: View {
                 .accessibilityHidden(true)
             }
             .overlay(alignment: .topTrailing) {
-                if record.kind == .screenGIF || (mode == .standard && record.kind != .camera) {
+                if showsKindBadge && (record.kind == .screenGIF || (mode == .standard && record.kind != .camera)) {
                     Group {
                         if record.kind == .screenGIF { Text("GIF") }
                         else { Image(systemName: record.kind.symbol) }

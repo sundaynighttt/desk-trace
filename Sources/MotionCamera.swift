@@ -37,6 +37,11 @@ final class MotionCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
         }
     }
 
+    func settleMotionAfterPreviewChange() {
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.75
+        Self.queue.async { self.gate?.settle(until: deadline) }
+    }
+
     func takePhoto(at date: Date) async throws -> CGImage {
         try await withCheckedThrowingContinuation { continuation in
             let id = UUID()

@@ -79,7 +79,7 @@ struct LibraryView: View {
             } else if mode == .standard {
                 StandardGallery(index: index, feed: model.cameraFeed, period: $period, filter: filter,
                                 isFiltered: !model.records.isEmpty && (kind != nil || period != .all),
-                                resetFilters: { period = .all; kind = nil })
+                                resetFilters: { period = .all; kind = nil }, moveToTrash: model.moveToTrash)
             } else {
                 ArchiveBrowser(index: index, isFiltered: !model.records.isEmpty && (kind != nil || period != .all), active: model.active) {
                     period = .all

@@ -41,6 +41,7 @@ final class CameraFeed: ObservableObject {
             return
         }
         guard previewID == nil else { return }
+        settleMotionAfterPreviewChange()
         let id = UUID()
         previewID = id
         previewIssue = nil
@@ -57,6 +58,11 @@ final class CameraFeed: ObservableObject {
     func previewFrameDate(at now: Date) -> Date? {
         guard preview != nil else { return nil }
         return camera?.recentFrameDate(at: now)
+    }
+
+    func settleMotionAfterPreviewChange() {
+        guard detectionID != nil else { return }
+        camera?.settleMotionAfterPreviewChange()
     }
 
     func beginDetection(minutes: Int?, lastMotion: Date? = nil, onImage: @escaping @Sendable (CGImage, Date) -> Void,
